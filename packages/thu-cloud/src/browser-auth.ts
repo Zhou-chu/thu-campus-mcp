@@ -5,6 +5,7 @@ import {
   type BrowserOptions,
 } from "@thu-campus/browser";
 import type { Page } from "playwright-core";
+import { writeFile } from "node:fs/promises";
 import { digest } from "./storage.js";
 import { AuthStore } from "./auth.js";
 import { CLOUD, type Config } from "./config.js";
@@ -75,6 +76,41 @@ export async function fillCasLogin(page: Page, account?: { username?: string; pa
   }
 }
 
+/** 把自动提交的结果记到状态目录，便于本地排查“为什么没点登录”（不含任何凭据）。 */
+async function noteAutofill(config: Config, info: { url: string; submitted: boolean; reason: string; page?: string }) {
+  try {
+    const file = `${config.stateDir}/login-diagnostics.json`;
+    await writeFile(
+      file,
+      JSON.stringify({ at: new Date().toISOString(), ...info }, null, 2) + "\n",
+      "utf8",
+    );
+  } catch {
+    /* 诊断写不进去不影响登录 */
+  }
+}
+
+/** 云盘首页的“登录”入口：先点它才会跳到统一身份认证。 */
+export async function clickCloudLoginEntry(page: Page): Promise<boolean> {
+  try {
+    const url = new URL(page.url());
+    if (url.hostname !== "cloud.tsinghua.edu.cn") return false;
+  } catch {
+    return false;
+  }
+  for (const selector of ["a[href*='authlogin']", "a[href*='sso']", "a.login", ".login-btn", "a:text('登录')"]) {
+    try {
+      const target = page.locator(selector).first();
+      if ((await target.count()) === 0 || !(await target.isVisible())) continue;
+      await target.click({ timeout: 5000 });
+      return true;
+    } catch {
+      /* 换下一个 */
+    }
+  }
+  return false;
+}
+
 export async function browserLogin(
   config: Config,
   channel?: string,
@@ -93,11 +129,33 @@ export async function browserLogin(
         process.stderr.write("请在独立浏览器完成云盘登录；登录状态会保留。\n");
       const until =
         Date.now() + (options.timeoutMs ?? (options.headless ? 15000 : 600000));
-      let autofillTried = false;
+      let autofillDone = false;
+      let autofillAttempts = 0;
+      let lastAutofillAt = 0;
       while (Date.now() < until) {
-        if (!autofillTried && options.account) {
-          autofillTried = true;
-          await fillCasLogin(page, options.account).catch(() => false);
+        // 首页会先停在 cloud 域、随后才跳 CAS；因此要反复尝试，而不是只看第一眼。
+        if (options.account && !autofillDone && Date.now() - lastAutofillAt > 2000 && autofillAttempts < 30) {
+          lastAutofillAt = Date.now();
+          autofillAttempts += 1;
+          const before = page.url();
+          const toCas = await clickCloudLoginEntry(page).catch(() => false);
+          if (toCas) await new Promise((r) => setTimeout(r, 1500));
+          const submitted = await fillCasLogin(page, options.account).catch(() => false);
+          autofillDone = submitted;
+          const pageHint = await page
+            .evaluate(() => ({
+              title: document.title,
+              text: (document.body?.innerText || "").replace(/\s+/g, " ").slice(0, 120),
+              forms: document.querySelectorAll("form").length,
+              links: Array.from(document.querySelectorAll("a")).slice(0, 8).map((a) => (a.textContent || "").trim().slice(0, 20)),
+            }))
+            .catch(() => null);
+          await noteAutofill(config, {
+            url: page.url(),
+            submitted,
+            reason: submitted ? "submitted" : before.includes("id.tsinghua.edu.cn") ? "form-not-ready" : toCas ? "clicked-entry" : "not-on-cas",
+            page: pageHint ? JSON.stringify(pageHint) : "",
+          });
         }
         if (!browser.pages().length)
           throw new CloudError("CANCELLED", "登录浏览器已关闭。");
