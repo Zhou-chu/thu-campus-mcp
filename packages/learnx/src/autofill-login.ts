@@ -59,11 +59,31 @@ export async function tryBrowserAutofillLogin(
       if (gated("idSubmit")) return "waiting";
       mark("idSubmit");
       state.submits++;
-      await page.locator("#theform a[onclick*='doLogin']").first().click({ timeout: 5000 });
+      // 学校改版后登录按钮可能不再是 <a onclick="doLogin()">：按顺序试几种真正的提交方式，
+      // 最后退回在密码框里按回车（表单的 onsubmit 会走同一套校验）。
+      if (await clickFirst(page, ["#theform a[onclick*='doLogin']", "#theform button[type='submit']", "#theform .login-button", "#account-login", "#theform button"]))
+        return "clicked";
+      await pass.press("Enter", { timeout: 5000 }).catch(() => {});
       return "clicked";
     }
   } catch {
     return "waiting";
   }
   return "none";
+}
+
+/** 依次尝试多个选择器，点到第一个可见的就返回 true。 */
+export async function clickFirst(page: Page, selectors: string[]): Promise<boolean> {
+  for (const selector of selectors) {
+    try {
+      const target = page.locator(selector).first();
+      if ((await target.count()) === 0) continue;
+      if (!(await target.isVisible())) continue;
+      await target.click({ timeout: 5000 });
+      return true;
+    } catch {
+      /* 换下一个选择器 */
+    }
+  }
+  return false;
 }

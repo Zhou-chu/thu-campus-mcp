@@ -10,6 +10,8 @@ export interface BrowserOptions {
   expectedVersion?: string | null;
   initialCookies?: any[];
   onSaved?: (state: any, result?: any) => Promise<void>;
+  /** 统一身份认证凭据：只在内存里传给自动填表逻辑，不落盘、不写日志。 */
+  account?: { username?: string; password?: string };
   signal?: AbortSignal;
 }
 export class BrowserError extends Error {
