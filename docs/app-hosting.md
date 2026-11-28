@@ -218,3 +218,33 @@ $env:THU_CAMPUS_APP_PUBLIC_URL = "https://desktop-uq2emap.tailf544a4.ts.net:8973
 ## 打开界面而不暴露令牌
 
 `node bin/thu-campus.mjs app link --url https://<host>:<port>` 会向运行中的实例换取一次性会话码并打印 `https://…/?session=<code>`，有效 60 秒、只能用一次；输出里不含令牌。浏览器与移动端都支持 `?session=`，桌面启动器已自动使用它。
+
+
+### Sentry release 与告警（部署时照着做）
+
+每次部署都让 Sentry 知道"这是哪一版"：
+
+```powershell
+$version = (Get-Content package.json | ConvertFrom-Json).version
+$sha = (git rev-parse HEAD).Substring(0, 7)
+$release = "thu-campus-mcp@$version+$sha"
+sentry release create "zhou-chu/$release" --project thu-campus-mcp-server --ref $sha
+sentry release create "zhou-chu/$release" --project thu-campus-mcp-web --ref $sha
+sentry release set-commits "zhou-chu/$release" --local
+sentry release finalize "zhou-chu/$release"
+sentry release deploy "zhou-chu/$release" production
+# 然后把 $release 写进实例环境：$env:SENTRY_RELEASE=$release
+```
+
+- 服务端与前端都读 `SENTRY_RELEASE`（缺省退回 package.json 的版本号），所以事件能按版本聚合；
+- 前端未压缩（直接发布源码），服务端是 Node 源码，**不需要上传 source map**；
+- 已配置的告警规则（issue alert，触发条件 first-seen + regression，邮件通知，频率 30 分钟）：
+  `zhou-chu/thu-campus-mcp-server` → 规则 id 1551430；`zhou-chu/thu-campus-mcp-web` → 规则 id 1551431。
+
+### 体育目录的冷启动
+
+体育官网目录接口冷启动 10–25 秒（2026-11-29 实测 25.1s），所以：
+
+- 服务启动时会后台预热一次（`warmSportsMenu()`）；
+- 目录结果在进程内缓存 10 分钟，并发请求合并成一次上游调用（`lib/app/ttl-cache.mjs`）。
+  实测：预热后首次 1.4 秒、之后 0.03 秒（缓存前每次 11–25 秒）。
