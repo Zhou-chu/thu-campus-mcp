@@ -248,3 +248,15 @@ sentry release deploy "zhou-chu/$release" production
 - 服务启动时会后台预热一次（`warmSportsMenu()`）；
 - 目录结果在进程内缓存 10 分钟，并发请求合并成一次上游调用（`lib/app/ttl-cache.mjs`）。
   实测：预热后首次 1.4 秒、之后 0.03 秒（缓存前每次 11–25 秒）。
+
+### 云盘登录：已有会话直接返回
+
+`loginService("cloud")` 在开浏览器之前会先用已保存的令牌校验一次：通过就直接返回
+`alreadyLoggedIn`，不再打开窗口。实测（2026-11-29，部署实例）：
+
+- 修复前：触发登录 → 任务 `running` 直到 10 分钟超时（窗口在后台，用户看不到也点不到）；
+- 修复后：同一实例同样触发 → **5 秒内 `complete`**，不占浏览器、不占租约；
+- 需要真正登录时仍会开窗口，并按 `a[onclick*=doLogin]` → `button[type=submit]` → `.login-button`
+  → `#account-login` → 任意按钮 → 密码框回车的顺序提交；每次尝试会写
+  `~/.thu-cloud-mcp/login-diagnostics.json`（只含 URL、是否提交、原因、页面标题前 120 字）。
+- 人工等待上限从 10 分钟收紧到 3 分钟，避免长期占用浏览器。
