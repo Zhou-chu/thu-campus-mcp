@@ -240,6 +240,13 @@ sentry release deploy "zhou-chu/$release" production
 - 前端未压缩（直接发布源码），服务端是 Node 源码，**不需要上传 source map**；
 - 已配置的告警规则（issue alert，触发条件 first-seen + regression，邮件通知，频率 30 分钟）：
   `zhou-chu/thu-campus-mcp-server` → 规则 id 1551430；`zhou-chu/thu-campus-mcp-web` → 规则 id 1551431。
+  校验方式（CLI 的 `alert issues view` 对新版 workflow 会显示 0 条件/0 动作，别被误导）：
+
+  ```sh
+  sentry api organizations/zhou-chu/workflows/   # 看 triggers.conditions 与 actionFilters[].actions
+  ```
+
+  实际内容：`first_seen_event` + `regression` 两个条件、`email` 动作（targetType user）、`frequency: 30`、`enabled: true`。
 
 ### 体育目录的冷启动
 
