@@ -1993,3 +1993,18 @@ test("app: 同一行有两个操作按钮时不会互相重叠", async t => {
   const unique = new Set(boxes.map(box => box.top + ":" + box.left));
   assert.equal(unique.size, boxes.length, "按钮不能叠在同一位置：" + JSON.stringify(boxes));
 });
+
+
+test("app: 服务行的所有按钮都在同一个操作列里，不会互相重叠", async t => {
+  const a = await app(t, { routes: {
+    "GET /api/keepalive": { ok: true, enabled: false, history: [] },
+    "GET /api/auth/status": { ok: true, services: { seat: { state: "login-required", code: "AUTH_REQUIRED" } } },
+  } });
+  a.nav("services");
+  await flush();
+  // 每个服务行里的直接 <button> 子元素必须为 0：按钮都应放进 .auth-service-actions，
+  // 否则会同时命中 `grid-column:2; grid-row:1` 而叠在一起。
+  const stray = Array.from(a.document.querySelectorAll(".auth-service")).map(row =>
+    row.dataset.service + ":" + Array.from(row.children).filter(node => node.tagName === "BUTTON").length);
+  assert.deepEqual(stray.filter(item => !item.endsWith(":0")), [], "存在未放进操作列的按钮：" + JSON.stringify(stray));
+});
