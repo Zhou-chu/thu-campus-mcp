@@ -1367,6 +1367,9 @@ async function sendTurn(text) {
     syncModelPickers();
     scrollIfNearBottom();
     void loadSessions();
+    // 一轮对话里的工具调用可能改了登录态（登录、取消预约、切换服务）：结束后重新核验，
+    // 否则界面会一直显示旧状态，和 agent 刚查到的结果对不上。
+    void verifyAuthentication();
   }
   return outcome;
 }
@@ -2763,9 +2766,18 @@ const autoThemeTimer = setInterval(() => {
   if (themeMode === "auto") document.documentElement.dataset.theme = resolveAutoTheme();
 }, 60000);
 autoThemeTimer?.unref?.();
+let authFreshAt = 0;
+/** 回到页面/窗口获得焦点时核验一次登录态，避免界面显示的是几分钟前的结论。 */
+function refreshAuthIfStale(maxAgeMs = 15000) {
+  if (Date.now() - authFreshAt < maxAgeMs) return;
+  authFreshAt = Date.now();
+  void verifyAuthentication();
+}
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && themeMode === "auto") document.documentElement.dataset.theme = resolveAutoTheme();
+  if (!document.hidden) refreshAuthIfStale();
 });
+window.addEventListener("focus", () => refreshAuthIfStale());
   $("#pair-submit").addEventListener("click", submitPair);
   $("#unified-form").addEventListener("submit", event => { event.preventDefault(); void submitUnified(); });
   $("#pair-code").addEventListener("keydown", (event) => {

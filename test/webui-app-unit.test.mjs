@@ -86,7 +86,7 @@ async function app(t, { paired = true, href = origin + "/", routes: customRoutes
   if (paired) savedValues.set(connectionKey, JSON.stringify({ version: 1, base: origin, token }));
   const localStorage = { getItem: key => savedValues.get(key) ?? null, setItem: (key, value) => savedValues.set(key, String(value)), removeItem: key => savedValues.delete(key) };
   window.localStorage = localStorage;
-  const routes = new Map(Object.entries({ "GET /api/meta": meta(), "GET /api/auth/me": { ok: false, error: { code: "AUTH_REQUIRED" } }, "GET /api/auth/config": { ok: true, emailAuth: false, pairingEnabled: true }, "GET /api/workspace/storage": { ok: true, storage: storage() }, "GET /api/sessions": { ok: true, sessions: [] }, "GET /api/sidebar/assignments": { ok: true, state: "ready", fetchedAt: checkedAt, active: [], expired: [], ungraded: [], courseErrors: [] }, "GET /api/gitlab/config": { ok: true, baseUrl: "https://git.tsinghua.edu.cn", configured: false, masked: "", source: "none" }, "GET /api/account": { ok: true, configured: false, masked: "", source: "none" }, "GET /api/service": { ok: true, supported: false }, "GET /api/jobs": { ok: true, jobs: [] }, "GET /api/debug-log": { ok: true, enabled: false, dir: "logs", files: [], totalBytes: 0 }, "GET /api/providers": { ok: true, providers: [], activeId: "" }, ...customRoutes }));
+  const routes = new Map(Object.entries({ "GET /api/meta": meta(), "GET /api/auth/me": { ok: false, error: { code: "AUTH_REQUIRED" } }, "GET /api/auth/config": { ok: true, emailAuth: false, pairingEnabled: true }, "GET /api/workspace/storage": { ok: true, storage: storage() }, "GET /api/sessions": { ok: true, sessions: [] }, "GET /api/sidebar/assignments": { ok: true, state: "ready", fetchedAt: checkedAt, active: [], expired: [], ungraded: [], courseErrors: [] }, "GET /api/gitlab/config": { ok: true, baseUrl: "https://git.tsinghua.edu.cn", configured: false, masked: "", source: "none" }, "GET /api/account": { ok: true, configured: false, masked: "", source: "none" }, "GET /api/service": { ok: true, supported: false }, "GET /api/auth/status": { ok: true, services: {} }, "GET /api/jobs": { ok: true, jobs: [] }, "GET /api/debug-log": { ok: true, enabled: false, dir: "logs", files: [], totalBytes: 0 }, "GET /api/providers": { ok: true, providers: [], activeId: "" }, ...customRoutes }));
   const calls = [], denied = [], timers = new Map(), frames = new Map(), streams = [];
   let timerId = 0, now = 0;
   const setTimer = (fn, delay = 0) => { const id = ++timerId; timers.set(id, { fn, at: now + delay }); return id; };
@@ -2007,4 +2007,17 @@ test("app: 服务行的所有按钮都在同一个操作列里，不会互相重
   const stray = Array.from(a.document.querySelectorAll(".auth-service")).map(row =>
     row.dataset.service + ":" + Array.from(row.children).filter(node => node.tagName === "BUTTON").length);
   assert.deepEqual(stray.filter(item => !item.endsWith(":0")), [], "存在未放进操作列的按钮：" + JSON.stringify(stray));
+});
+
+
+test("app: 回到页面时会重新核验登录态，不会长期显示旧结论", async t => {
+  const a = await app(t, { routes: { "GET /api/keepalive": { ok: true, enabled: false, history: [] } } });
+  a.nav("services");
+  await flush();
+  const before = a.count("GET /api/auth/status");
+  // 模拟用户切回页面：应触发一次核验（15 秒节流内不会重复打）。
+  a.document.dispatchEvent(new a.window.Event("visibilitychange"));
+  a.window.dispatchEvent(new a.window.Event("focus"));
+  await flush();
+  assert.ok(a.count("GET /api/auth/status") > before, "切回页面应重新核验登录态");
 });
