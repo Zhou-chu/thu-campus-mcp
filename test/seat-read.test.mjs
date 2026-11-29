@@ -175,6 +175,8 @@ test("纯 HTTP 登录：CAS 换到座位 Cookie 并核对受保护接口", async
     const href = String(url);
     seen.push({ href, method: options.method || "GET" });
     if (href.includes("/web/seat3")) return new Response("", { status: 302, headers: { location: "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/abc/0" } });
+    // 座位站的统一认证入口：真实环境里它 302 到 id.tsinghua.edu.cn 的登录表单。
+    if (href.includes("/cas/index.php")) return new Response("", { status: 302, headers: { location: "https://id.tsinghua.edu.cn/do/off/ui/auth/login/form/abc/0" } });
     if (href.includes("/do/off/ui/auth/login/form/")) {
       return new Response('<span id="sm2publicKey">' + keys.publicKey + "</span>", { status: 200, headers: { "set-cookie": "JSESSIONID=x; Path=/" } });
     }

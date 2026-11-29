@@ -1,5 +1,54 @@
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 
+/**
+ * 相邻座位分组：只依据坐标做几何聚类（同一行 y 重叠、横向间隙不超过半个座位），
+ * 用来给“同一排/同一张长桌”的座位画一个底衬。不推断官网没有给的桌号与朝向。
+ */
+export function groupSeats(positions, { gapRatio = 0.6 } = {}) {
+  const rows = [];
+  for (const seat of [...positions].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.find(entry => Math.abs(entry.y - seat.y) <= Math.min(entry.height, seat.height) * 0.5);
+    if (row) {
+      row.seats.push(seat);
+      row.y = Math.min(row.y, seat.y);
+      row.height = Math.max(row.height, seat.height);
+    } else {
+      rows.push({ y: seat.y, height: seat.height, seats: [seat] });
+    }
+  }
+  const groups = [];
+  for (const row of rows) {
+    const sorted = row.seats.sort((a, b) => a.x - b.x);
+    let current = null;
+    for (const seat of sorted) {
+      const minGap = Math.min(seat.width, row.height) * gapRatio;
+      if (current && seat.x - (current.x + current.width) <= minGap) {
+        current.seats.push(seat);
+        current.x = Math.min(current.x, seat.x);
+        current.width = Math.max(current.x + current.width, seat.x + seat.width) - current.x;
+        current.y = Math.min(current.y, seat.y);
+        current.height = Math.max(current.y + current.height, seat.y + seat.height) - current.y;
+      } else {
+        current = { x: seat.x, y: seat.y, width: seat.width, height: seat.height, seats: [seat] };
+        groups.push(current);
+      }
+    }
+  }
+  return groups.filter(group => group.seats.length > 1);
+}
+
+/**
+ * 以视口某点为中心缩放：返回新的滚动位置，保证光标下的那个图形点不动。
+ * 纯函数，便于单测。
+ */
+export function anchoredScroll({ scrollLeft, scrollTop, originX, originY, fromZoom, toZoom }) {
+  const ratio = toZoom / fromZoom;
+  return {
+    left: (scrollLeft + originX) * ratio - originX,
+    top: (scrollTop + originY) * ratio - originY,
+  };
+}
+
 function drawSeatPlan(seats, makeButton, el, zoom = 1) {
   const positioned = seats.filter(seat => seat.position);
   if (!positioned.length) return null;
@@ -18,6 +67,14 @@ function drawSeatPlan(seats, makeButton, el, zoom = 1) {
   plan.style.height = baseHeight + "px";
   plan.style.transform = "scale(" + zoom + ")";
   plan.style.transformOrigin = "top left";
+  for (const [index, group] of groupSeats(positions).entries()) {
+    const desk = el("div", { class: "seat-desk", "aria-hidden": "true", title: "相邻座位组 " + (index + 1) });
+    desk.style.left = ((group.x - minX) * sx + 4) + "px";
+    desk.style.top = ((group.y - minY) * sy + 4) + "px";
+    desk.style.width = (group.width * sx + 16) + "px";
+    desk.style.height = (group.height * sy + 16) + "px";
+    plan.append(desk);
+  }
   for (const seat of positioned) {
     const p = seat.position;
     const button = makeButton(seat, true);
@@ -28,7 +85,22 @@ function drawSeatPlan(seats, makeButton, el, zoom = 1) {
   const scaler = el("div", { class: "seat-plan-scaler" }, [plan]);
   scaler.style.width = Math.ceil(baseWidth * zoom) + "px";
   scaler.style.height = Math.ceil(baseHeight * zoom) + "px";
-  return el("div", { class: "seat-plan-frame", tabIndex: 0, "aria-label": "可滚动的座位分布图，可用缩放按钮调整比例" }, [scaler]);
+  const frame = el("div", { class: "seat-plan-frame", tabIndex: 0, "aria-label": "可滚动的座位分布图，可用缩放按钮；Ctrl+滚轮以光标为中心缩放" }, [scaler]);
+  frame.addEventListener("wheel", event => {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    const rect = frame.getBoundingClientRect();
+    const originX = event.clientX - rect.left;
+    const originY = event.clientY - rect.top;
+    const next = Math.min(3, Math.max(0.25, Math.round((zoom + (event.deltaY < 0 ? 0.25 : -0.25)) * 100) / 100));
+    if (next === zoom) return;
+    const anchored = anchoredScroll({ scrollLeft: frame.scrollLeft, scrollTop: frame.scrollTop, originX, originY, fromZoom: zoom, toZoom: next });
+    frame.dataset.pendingZoom = String(next);
+    frame.dataset.pendingScrollLeft = String(Math.max(0, anchored.left));
+    frame.dataset.pendingScrollTop = String(Math.max(0, anchored.top));
+    frame.dispatchEvent(new CustomEvent("seat-zoom", { bubbles: true, detail: { zoom: next } }));
+  });
+  return frame;
 }
 
 export function createSeatView({ el, api }) {
@@ -129,7 +201,24 @@ export function createSeatView({ el, api }) {
           el("button", { class: "ghost", type: "button", text: "重置", disabled: state.zoom === 1,
             onclick: () => { state.zoomFit = false; state.zoom = 1; render(); } }),
         ]));
-        display.append(drawSeatPlan(state.seats, makeButton, el, state.zoom));
+        const planFrame = drawSeatPlan(state.seats, makeButton, el, state.zoom);
+        if (planFrame) {
+          planFrame.addEventListener("seat-zoom", event => {
+            const next = Number(event.detail?.zoom);
+            if (!Number.isFinite(next) || next === state.zoom) return;
+            const left = Number(planFrame.dataset.pendingScrollLeft || 0);
+            const top = Number(planFrame.dataset.pendingScrollTop || 0);
+            state.zoomFit = false;
+            state.zoom = Math.min(3, Math.max(0.25, next));
+            render();
+            // 重绘后把滚动位置放回去，视觉上就是“以光标为中心放大/缩小”。
+            requestAnimationFrame(() => {
+              const frame = display.querySelector(".seat-plan-frame");
+              if (frame) { frame.scrollLeft = left; frame.scrollTop = top; }
+            });
+          });
+          display.append(planFrame);
+        }
         // 首次或换分区后自动缩放到整张图能放进容器：即使 100% 也放不下，也不该让用户自己找。
         if (state.zoomFit) {
           const frame = display.querySelector(".seat-plan-frame");

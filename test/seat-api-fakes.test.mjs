@@ -84,6 +84,8 @@ function apiWith({ probe = async () => ({ verified: false, state: "login-require
     readRulesPage: overrides.readRulesPage ?? (async () => ""),
     // 单元测试绝不碰真实站点：HTTP 预约路径显式关闭，快照也为空。
     httpReserve: overrides.httpReserve ?? false,
+    // 单元测试默认不发起真实 HTTP 登录（默认值在测试环境已是 null，这里显式传，读起来更清楚）。
+    loginHttp: overrides.loginHttp ?? null,
     readSnapshotState: overrides.readSnapshotState ?? (async () => null),
   });
   return { api, calls };
