@@ -49,7 +49,7 @@ export function anchoredScroll({ scrollLeft, scrollTop, originX, originY, fromZo
   };
 }
 
-function drawSeatPlan(seats, makeButton, el, zoom = 1) {
+function drawSeatPlan(seats, makeButton, el, zoom = 1, zones = []) {
   const positioned = seats.filter(seat => seat.position);
   if (!positioned.length) return null;
   const positions = positioned.map(seat => seat.position);
@@ -67,6 +67,17 @@ function drawSeatPlan(seats, makeButton, el, zoom = 1) {
   plan.style.height = baseHeight + "px";
   plan.style.transform = "scale(" + zoom + ")";
   plan.style.transformOrigin = "top left";
+  // 官网的分区多边形（真实数据）：先画成底衬并标注名称，同一片的座位自然成组。
+  for (const zone of zones) {
+    if (!zone || !Number.isFinite(zone.x) || !Number.isFinite(zone.y)) continue;
+    const box = el("div", { class: "seat-zone", "aria-hidden": "true" });
+    box.style.left = ((zone.x - minX) * sx + 8) + "px";
+    box.style.top = ((zone.y - minY) * sy + 8) + "px";
+    box.style.width = Math.max(8, zone.width * sx) + "px";
+    box.style.height = Math.max(8, zone.height * sy) + "px";
+    if (zone.name) box.append(el("span", { class: "seat-zone-name", text: zone.name }));
+    plan.append(box);
+  }
   for (const [index, group] of groupSeats(positions).entries()) {
     const desk = el("div", { class: "seat-desk", "aria-hidden": "true", title: "相邻座位组 " + (index + 1) });
     desk.style.left = ((group.x - minX) * sx + 4) + "px";
@@ -105,7 +116,7 @@ function drawSeatPlan(seats, makeButton, el, zoom = 1) {
 
 export function createSeatView({ el, api }) {
   const state = {
-    libraries: [], floors: [], areas: [], seats: [],
+    libraries: [], floors: [], areas: [], seats: [], zones: [],
     library: null, floor: null, area: null, seat: null,
     date: today(), days: [], segment: null, segments: [], loading: false, error: "", notice: "", loaded: false, display: "map", queryWindow: null, request: 0, zoom: 1, zoomFit: true, reserveBusy: false,
     bookings: [], bookingsLoading: false, bookingsLoaded: false, bookingsError: "", cancelTarget: null, cancelBusy: false,
@@ -201,7 +212,7 @@ export function createSeatView({ el, api }) {
           el("button", { class: "ghost", type: "button", text: "重置", disabled: state.zoom === 1,
             onclick: () => { state.zoomFit = false; state.zoom = 1; render(); } }),
         ]));
-        const planFrame = drawSeatPlan(state.seats, makeButton, el, state.zoom);
+        const planFrame = drawSeatPlan(state.seats, makeButton, el, state.zoom, state.zones);
         if (planFrame) {
           planFrame.addEventListener("seat-zoom", event => {
             const next = Number(event.detail?.zoom);
@@ -416,6 +427,7 @@ export function createSeatView({ el, api }) {
       state.error = "";
       state.queryWindow = null;
       state.seats = [];
+      state.zones = [];
       return request;
     }
 
@@ -496,6 +508,7 @@ export function createSeatView({ el, api }) {
       await readScoped("/api/seat/seats?" + new URLSearchParams(params), data => {
         if (data.sectionId !== id || data.date !== date) throw new Error("Seat scope mismatch");
         state.seats = Array.isArray(data.seats) ? data.seats : [];
+        state.zones = Array.isArray(data.zones) ? data.zones : [];
         state.zoomFit = true;
         state.segments = Array.isArray(data.segments) ? data.segments : [];
         state.segment = data.segment?.id ?? segmentId ?? null;
