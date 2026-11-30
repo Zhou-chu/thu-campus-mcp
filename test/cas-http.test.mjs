@@ -104,6 +104,11 @@ test("CAS HTTP：缺账号密码与缺失表单分别报错", async () => {
 });
 
 test("CAS HTTP：二次认证与验证码单独归类，提示本人完成", () => {
+  // 成功页模板里也常带“二次认证/验证码”的隐藏文案：必须先认成功，否则真实登录会被误判成需要人工。
+  assert.deepEqual(
+    parseLoginOutcome('<html>登录成功。正在重定向到 <a href="https://seat.example/cb">这里</a><!-- 若需二次认证，请完成验证码 --></html>'),
+    { ok: true, callback: "https://seat.example/cb" },
+  );
   assert.equal(parseLoginOutcome("<html>请完成二次认证</html>").code, "CAS_TWO_FACTOR_REQUIRED");
   assert.equal(parseLoginOutcome("<html>请输入验证码</html>").code, "CAS_CAPTCHA_REQUIRED");
   // 真实失败页模板里也出现“验证码”字样，但不能把“密码错误”误判成“要求验证码”。
