@@ -86,6 +86,8 @@ function apiWith({ probe = async () => ({ verified: false, state: "login-require
     httpReserve: overrides.httpReserve ?? false,
     // 单元测试默认不发起真实 HTTP 登录（默认值在测试环境已是 null，这里显式传，读起来更清楚）。
     loginHttp: overrides.loginHttp ?? null,
+    // 默认当作“没有持久浏览器资料”，让这些用例稳定验证纯 HTTP 优先的分支。
+    hasProfile: overrides.hasProfile ?? (async () => false),
     readSnapshotState: overrides.readSnapshotState ?? (async () => null),
   });
   return { api, calls };
@@ -406,6 +408,8 @@ test("座位登录：优先纯 HTTP，凭据错误不退回浏览器，网络失
     readCredentials: async () => ({ username: "u", password: "p" }),
     withLock: async (_n, fn) => fn(),
     persistCookies: async () => {},
+    // 这组用例验证的是“纯 HTTP 优先”的分支：显式声明没有持久浏览器资料。
+    hasProfile: async () => false,
   };
 
   // 1) HTTP 成功：不应打开浏览器。
