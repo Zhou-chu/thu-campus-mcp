@@ -1595,8 +1595,7 @@ function localClient() {
 }
 function remoteManualText(name) {
   const label = name === "seat" ? "图书馆座位" : name === "sports" ? "体育场馆" : "该服务";
-  const local = "http://127.0.0.1" + (location.port ? ":" + location.port : "");
-  return "人工验证只能在运行实例的电脑上完成：请在那台电脑打开 " + local + "，登录" + label + "完成验证，再回到这里点「核验登录状态」。";
+  return "登录窗口会开在运行实例（这台电脑）的桌面上：点「打开登录窗口」后在窗口里完成" + label + "的登录/二次认证，再点「核验登录状态」。";
 }
 async function apiWithTimeout(path, options, ms) {
   const controller = new AbortController();
@@ -1639,18 +1638,16 @@ async function loginService(name, manual, connection) {
       return;
     }
     if (manual && (name === "seat" || name === "sports")) {
-      if (!localClient()) {
-        state.authNotices[name] = { text: remoteManualText(name), manual: true };
-        return;
-      }
+      // 窗口永远开在“运行实例的那台电脑”上；远程访问时也让它开，而不是给一句无法执行的话。
+      if (!localClient()) state.authNotices[name] = { text: remoteManualText(name), manual: true };
       try {
-        await apiWithTimeout("/api/tools/campus_browser_open", { method: "POST", body: { service: name } }, 20000);
+        await apiWithTimeout("/api/services/open", { method: "POST", body: { service: name } }, 30000);
       } catch (error) {
         state.authNotices[name] = { error: true, manual: true, text: "打开人工验证窗口未完成：" + (error.name === "AbortError" ? "等待超时，请到运行实例的电脑上操作。" : error.message) };
         return;
       }
       checkLoginConnection(connection);
-      state.authNotices[name] = { text: "已在运行实例的电脑上打开验证窗口，完成后点「核验登录状态」。", manual: true };
+      state.authNotices[name] = { text: "已在运行实例的电脑桌面上打开登录窗口：完成登录与二次认证后，点「核验登录状态」。", manual: true };
       return;
     }
     const result = await apiWithTimeout("/api/services/login", { method: "POST", body: { service: name } }, 65000);

@@ -1026,7 +1026,7 @@ test("app: remote client gets host-machine guidance instead of an invisible wind
     "GET /api/workspace/storage": storage(),
     "GET /api/keepalive": { ok: true, enabled: false, history: [] },
     "POST /api/sports/login": { ok: false, error: { code: "CAS_CAPTCHA_REQUIRED", message: "需要人工验证" } },
-    "POST /api/tools/campus_browser_open": { ok: true },
+    "POST /api/services/open": { ok: true, jobId: "job-1", job: { status: "queued" } },
   } });
   a.nav("services");
   const row = a.$('[data-service="sports"]');
@@ -1037,9 +1037,10 @@ test("app: remote client gets host-machine guidance instead of an invisible wind
   assert.match(current.textContent, /人工验证/);
   a.click([...current.querySelectorAll("button")].find(button => button.textContent === "人工验证"));
   await flush();
-  assert.equal(a.count("POST /api/tools/campus_browser_open"), 0, "远程浏览器不触发宿主机窗口");
+  assert.equal(a.count("POST /api/services/open"), 1, "远程访问也要能请求在运行实例上开窗口");
   current = a.$('[data-service="sports"]');
-  assert.match(current.textContent, /127\.0\.0\.1/, "给出宿主机操作入口");
+  assert.match(current.textContent, /运行实例/, "说明窗口开在哪台电脑上");
+  assert.doesNotMatch(current.textContent, /请在那台电脑打开/, "不再给一句本机才能执行的死路说明");
 });
 
 test("app: sports shows manual verification and exposes the matching login action", async t => {
