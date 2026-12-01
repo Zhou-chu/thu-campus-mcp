@@ -137,3 +137,23 @@ test("设备指纹必须稳定：两次读取返回同一个指纹", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test("设备指纹可被浏览器登录结果覆盖，之后 HTTP 登录复用", async () => {
+  const { mkdtemp, rm, readFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const { saveDeviceFingerprint } = await import("../lib/app/cas-http.mjs");
+  const dir = await mkdtemp(path.join(tmpdir(), "cas-fp2-"));
+  try {
+    const file = path.join(dir, "cas-device.json");
+    assert.equal(await saveDeviceFingerprint({ fingerPrint: "a".repeat(32), fingerGenPrint: "g", file }), true);
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    assert.equal(saved.fingerPrint, "a".repeat(32));
+    assert.equal(saved.registered, true);
+    assert.equal((await readDeviceFingerprint({ file })).fingerPrint, "a".repeat(32));
+    assert.equal(await saveDeviceFingerprint({ fingerPrint: "not-hex!", file }), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
