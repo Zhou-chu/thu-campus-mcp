@@ -117,54 +117,57 @@ test("座位会话：浏览器被占用与无法启动分别给出错误码", as
   await assert.rejects(() => failing.withSeatSession(async () => 1), (error) => error.code === "SEAT_UNREACHABLE");
 });
 
-test("登录：已带令牌、休息时段与未配置账号三种直接结论", async () => {
-  const base = { url: SEAT + "/web/seat3", token: true };
-  const verified = await apiWith({ browser: fakeBrowser(fakePage(base)), probe: async () => ({ verified: false, state: "login-required" }) }).api.login();
-  assert.deepEqual(verified, { ok: true, alreadyLoggedIn: true });
-
-  const closedState = { url: SEAT + "/web/seat3", token: false, text: "系统开放预约时间 06:00-23:00，当前不在开放时段" };
-  const closed = await apiWith({ browser: fakeBrowser(fakePage(closedState), { failVerify: () => true }) }).api.login();
-  assert.equal(closed.code, "SEAT_CLOSED");
-
-  const noAccount = await apiWith({ browser: fakeBrowser(fakePage({ url: SEAT + "/web/seat3", token: false, text: "请登录" }), { failVerify: () => true }), credentials: null }).api.login();
-  assert.equal(noAccount.code, "ACCOUNT_NOT_CONFIGURED");
+test("登录：已有会话直接核验，不碰浏览器", async () => {
+  let opened = 0;
+  const { api } = apiWith({
+    probe: async () => ({ verified: true, state: "ready" }),
+    browser: null,
+    openBrowser: async () => { opened += 1; throw new Error("不应打开浏览器"); },
+  });
+  assert.deepEqual(await api.login(), { ok: true, alreadyLoggedIn: true, via: "session" });
+  assert.equal(opened, 0, "已有会话时不该打开浏览器");
 });
 
-test("登录：CAS 表单成功后确认登录，失败或验证码如实返回", async () => {
-  const state = { url: SEAT + "/web/seat3", token: false, text: "请登录", redirect: CAS + "/login" };
-  state.afterClickUrl = CAS + "/login";
-  const browser = fakeBrowser(fakePage(state), { failVerify: () => !state.token });
-  const api = apiWith({
-    browser,
-    casFill: async () => { state.token = true; state.url = SEAT + "/web/seat3"; return { ok: true }; },
+test("登录：纯 HTTP 换到 Cookie 后落盘；凭据错误与二次认证如实返回", async () => {
+  const okApi = apiWith({
+    probe: async () => ({ verified: false, state: "login-required" }),
+    overrides: { loginHttp: async () => ({ cookies: [{ name: "access_token", value: "t", domain: "seat.lib.tsinghua.edu.cn", path: "/", expires: -1 }] }) },
   }).api;
-  const ok = await api.login();
+  const ok = await okApi.login();
   assert.equal(ok.ok, true);
-  assert.equal(ok.alreadyLoggedIn, false);
-  assert.equal(browser.checkpointed, 1, "成功后保存会话快照");
+  assert.equal(ok.via, "http");
 
-  const bad = apiWith({ browser: fakeBrowser(fakePage({ url: SEAT + "/web/seat3", token: false, text: "请登录", redirect: CAS + "/login" }), { failVerify: () => true }), casFill: async () => ({ ok: false, code: "CAS_BAD_CREDENTIALS", message: "密码错误" }) }).api;
-  const failed = await bad.login();
-  assert.equal(failed.code, "CAS_BAD_CREDENTIALS");
-  assert.equal(failed.needsManual, true);
+  const badApi = apiWith({
+    probe: async () => ({ verified: false, state: "login-required" }),
+    overrides: { loginHttp: async () => { throw Object.assign(new Error("密码不正确"), { code: "SEAT_CREDENTIALS_INVALID" }); } },
+  }).api;
+  const bad = await badApi.login();
+  assert.equal(bad.code, "SEAT_CREDENTIALS_INVALID");
+  assert.equal(bad.needsManual, false);
 
-  const captcha = apiWith({ browser: fakeBrowser(fakePage({ url: SEAT + "/web/seat3", token: false, text: "请登录", redirect: CAS + "/login" }), { failVerify: () => true }), casFill: async () => ({ ok: false, code: "CAS_SUBMIT_INTERRUPTED" }) }).api;
-  assert.equal((await captcha.login()).code, "SEAT_LOGIN_UNCONFIRMED");
+  // 学校要求二次认证：如实告知，绝不退回浏览器。
+  let opened = 0;
+  const twoFactorApi = apiWith({
+    probe: async () => ({ verified: false, state: "login-required" }),
+    overrides: { loginHttp: async () => { throw Object.assign(new Error("2fa"), { code: "CAS_TWO_FACTOR_REQUIRED" }); } },
+    openBrowser: async () => { opened += 1; throw new Error("不应打开浏览器"); },
+  }).api;
+  const challenged = await twoFactorApi.login();
+  assert.equal(challenged.code, "SEAT_TWO_FACTOR_REQUIRED");
+  assert.equal(challenged.needsManual, true);
+  assert.equal(opened, 0, "二次认证也不能打开浏览器");
 });
 
-test("登录：需要人工验证码时明确要求手动完成", async () => {
-  const state = { url: SEAT + "/web/seat3", token: false, text: "请登录", redirect: CAS + "/login" };
-  const browser = fakeBrowser(fakePage(state), { failVerify: () => !state.token });
-  const api = apiWith({ browser, casFill: async () => { state.text = "验证码"; return { ok: true }; } }).api;
+test("登录：没有保存账号时直接要求配置，不去开浏览器", async () => {
+  let opened = 0;
+  const { api } = apiWith({
+    probe: async () => ({ verified: false, state: "login-required" }),
+    credentials: null,
+    openBrowser: async () => { opened += 1; throw new Error("不应打开浏览器"); },
+  });
   const result = await api.login();
-  assert.equal(result.code, "CAS_CAPTCHA_REQUIRED");
-  assert.equal(result.needsManual, true);
-});
-
-test("登录：核验通过时无需再进 CAS", async () => {
-  const api = apiWith({ probe: async () => ({ verified: false, state: "login-required" }), browser: fakeBrowser(fakePage({ url: SEAT + "/web/seat3", token: false, text: "请登录" }), { failVerify: () => true }) }).api;
-  const result = await api.login();
-  assert.equal(result.code, "SEAT_LOGIN_UNCONFIRMED");
+  assert.equal(result.code, "SEAT_CREDENTIALS_REQUIRED");
+  assert.equal(opened, 0);
 });
 
 test("只读接口：各端点用真实返回归一，空数据给出错误", async () => {
@@ -399,52 +402,6 @@ test("座位会话：持久档案被占用时改用一次性浏览器并合并 C
     openEphemeral: async () => { throw Object.assign(new Error("busy"), { code: "BROWSER_BUSY" }); },
   });
   await assert.rejects(() => closed.withSeatSession(async () => 1), error => error.code === "BROWSER_BUSY");
-});
-
-test("座位登录：优先纯 HTTP，凭据错误不退回浏览器，网络失败才回退", async () => {
-  const savedCookies = [];
-  const base = {
-    probe: async () => ({ verified: false, state: "login-required" }),
-    readCredentials: async () => ({ username: "u", password: "p" }),
-    withLock: async (_n, fn) => fn(),
-    persistCookies: async () => {},
-    // 这组用例验证的是“纯 HTTP 优先”的分支：显式声明没有持久浏览器资料。
-    hasProfile: async () => false,
-  };
-
-  // 1) HTTP 成功：不应打开浏览器。
-  let opened = 0;
-  const ok = createSeatApi({
-    ...base,
-    openBrowser: async () => { opened += 1; throw Object.assign(new Error("busy"), { code: "BROWSER_BUSY" }); },
-    loginHttp: async () => ({ ok: true, cookies: [{ name: "access_token", value: "t", domain: "seat.lib.tsinghua.edu.cn", path: "/", expires: -1 }] }),
-  });
-  const viaHttp = await ok.login();
-  assert.equal(viaHttp.via, "http");
-  assert.equal(viaHttp.ok, true);
-  assert.equal(opened, 0, "HTTP 成功时不该开浏览器");
-
-  // 2) 凭据错误：如实返回，不开浏览器。
-  const bad = createSeatApi({
-    ...base,
-    openBrowser: async () => { opened += 1; throw Object.assign(new Error("busy"), { code: "BROWSER_BUSY" }); },
-    loginHttp: async () => { throw Object.assign(new Error("密码不正确"), { code: "SEAT_CREDENTIALS_INVALID" }); },
-  });
-  const invalid = await bad.login();
-  assert.equal(invalid.ok, false);
-  assert.equal(invalid.code, "SEAT_CREDENTIALS_INVALID");
-  assert.match(invalid.message, /密码不正确/);
-  assert.equal(opened, 0, "凭据错误不应退回浏览器");
-
-  // 3) 网络/结构类失败：退回浏览器路径（这里让它抛出 BROWSER_BUSY 证明确实尝试了）。
-  const fallback = createSeatApi({
-    ...base,
-    openBrowser: async () => { opened += 1; throw Object.assign(new Error("busy"), { code: "BROWSER_BUSY" }); },
-    openEphemeral: async () => { throw Object.assign(new Error("busy"), { code: "BROWSER_BUSY" }); },
-    loginHttp: async () => { throw Object.assign(new Error("net"), { code: "SEAT_HTTP_LOGIN_FAILED" }); },
-  });
-  await assert.rejects(() => fallback.login(), error => error.code === "BROWSER_BUSY");
-  assert.equal(opened, 1, "网络类失败应回退到浏览器");
 });
 
 test("预约：有快照 Cookie 时走纯 HTTP，不开浏览器也不停真实站点", async () => {

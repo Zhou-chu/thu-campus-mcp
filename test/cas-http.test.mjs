@@ -1,3 +1,4 @@
+import { readDeviceFingerprint } from "../lib/app/cas-http.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
@@ -120,4 +121,19 @@ test("CAS HTTP：二次认证与验证码单独归类，提示本人完成", () 
   assert.equal(parseLoginOutcome('<html><span id="sm2publicKey">' + "a".repeat(128) + "</span></html>").ok, false);
   assert.equal(parseSm2PublicKey('<i id="sm2publicKey">' + "b".repeat(128) + "</i>"), "b".repeat(128));
   assert.equal(parseSm2PublicKey("<html></html>"), "");
+});
+test("设备指纹必须稳定：两次读取返回同一个指纹", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const dir = await mkdtemp(path.join(tmpdir(), "cas-fp-"));
+  try {
+    const file = path.join(dir, "cas-device.json");
+    const first = await readDeviceFingerprint({ file });
+    const second = await readDeviceFingerprint({ file });
+    assert.equal(first.fingerPrint, second.fingerPrint, "同一台机器必须复用同一个指纹");
+    assert.match(first.fingerPrint, /^[0-9a-f]{32}$/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
