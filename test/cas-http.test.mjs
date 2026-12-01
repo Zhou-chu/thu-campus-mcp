@@ -157,3 +157,76 @@ test("设备指纹可被浏览器登录结果覆盖，之后 HTTP 登录复用",
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CAS HTTP：二次认证验证码 + 注册受信任设备，然后重新走入口拿到目标站会话", async t => {
+  const seen = { twoFactorAction: "", vericode: "", savedFingerprint: "", savedName: "", checks: 0, entry: 0 };
+  let authenticated = false;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, "http://127.0.0.1");
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      const params = new URLSearchParams(body);
+      if (url.pathname === "/site/login") {
+        seen.entry += 1;
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(authenticated
+          ? '<html><body>登录成功。正在重定向到 <a href="/site/callback?ticket=T-9">目标</a></body></html>'
+          : '<html><body><div id="sm2publicKey">' + (globalThis.__casKey || "") + '</div></body></html>');
+        return;
+      }
+      if (url.pathname === "/do/off/ui/auth/login/check") {
+        seen.checks += 1;
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(authenticated
+          ? '<html><body>登录成功。正在重定向到 <a href="/site/callback?ticket=T-9">目标</a></body></html>'
+          : '<html><head><title>二次认证</title></head><body><form id="doubleAuth"></form></body></html>');
+        return;
+      }
+      if (url.pathname === "/b/doubleAuth/login") {
+        seen.twoFactorAction = params.get("action") || "";
+        seen.vericode = params.get("vericode") || "";
+        authenticated = seen.vericode === "654321";
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(authenticated ? { result: "success", msg: "ok", object: { redirectUrl: "/site/home" } } : { result: "error", msg: "验证码错误" }));
+        return;
+      }
+      if (url.pathname === "/b/doubleAuth/personal/saveFinger") {
+        seen.savedFingerprint = params.get("fingerprint") || "";
+        seen.savedName = params.get("deviceName") || "";
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ result: "success", msg: "已保存" }));
+        return;
+      }
+      if (url.pathname === "/site/callback") {
+        res.writeHead(302, { location: "/site/home", "set-cookie": "site_session=live; Path=/" });
+        return res.end();
+      }
+      if (url.pathname === "/site/home") {
+        res.writeHead(200, { "content-type": "text/html" });
+        return res.end("<html>座位首页</html>");
+      }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  globalThis.__casKey = sm2.generateKeyPairHex().publicKey;
+
+  const result = await casLoginHttp({
+    entryUrl: base + "/site/login",
+    casOrigin: base,
+    username: "2024000000",
+    password: "pw",
+    twoFactor: { code: "654321", method: "totp", deviceName: "清华校园助手", fingerprint: { fingerPrint: "f".repeat(32) } },
+    fingerprint: { fingerPrint: "f".repeat(32) },
+  });
+  assert.equal(result.ok, true, "二次认证通过后应完成登录");
+  assert.equal(seen.twoFactorAction, "VERITY_TOTP_CODE", "动态口令用 TOTP 的 action");
+  assert.equal(seen.vericode, "654321");
+  assert.equal(seen.savedFingerprint, "f".repeat(32), "应把本机指纹注册为受信任设备");
+  assert.equal(seen.savedName, "清华校园助手");
+  assert.ok(seen.entry >= 2, "二次认证后要重新走一次入口");
+});

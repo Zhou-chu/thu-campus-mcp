@@ -759,7 +759,7 @@ a:focus-visible {
 .auth-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 /* 座位图：官网分区多边形底衬（真实数据，带名称） */
 .seat-zone { position: absolute; border: 1px solid color-mix(in srgb, var(--ink) 26%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); pointer-events: none; }
-.seat-zone-name { position: absolute; left: 6px; top: 4px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.seat-zone-name { position: absolute; left: 6px; top: 4px; font-size: var(--text-meta); color: var(--ink-soft); white-space: nowrap; }
 /* 座位图：相邻座位组的底衬（只表示几何相邻，不宣称桌号/朝向） */
 .seat-desk { position: absolute; border: 1px dashed color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--ink) 4%, transparent); pointer-events: none; }
 .auth-service { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); padding: var(--space-3) 0; }
